@@ -1,0 +1,26 @@
+<resources>
+    <string name="app_name">Badminton Log</string>
+    <string name="brand_eyebrow">COURT 01</string>
+    <string name="brand_title">Badminton Attendance</string>
+    <string name="brand_subtitle">daily court log</string>
+    <string name="nav_court">Court</string>
+    <string name="nav_analysis">Analysis</string>
+    <string name="nav_settle">Settle</string>
+    <string name="nav_club">Club</string>
+    <string name="cd_court_banner">Sunlit emerald badminton court with feather shuttlecock</string>
+    <string name="cd_prev_day">Previous day</string>
+    <string name="cd_next_day">Next day</string>
+    <string name="cd_prev_month">Previous month</string>
+    <string name="cd_next_month">Next month</string>
+    <string name="cd_pick_date">Pick date</string>
+    <string name="cd_add_player">Add player</string>
+    <string name="cd_remove_player">Remove player</string>
+    <string name="cd_decrement_sessions">Decrease sessions</string>
+    <string name="cd_increment_sessions">Increase sessions</string>
+    <string name="cd_share_whatsapp">Share on WhatsApp</string>
+    <string name="cd_export_excel">Export month to Excel</string>
+    <string name="cd_clear_date">Clear date records</string>
+    <string name="cd_search_player">Search players</string>
+    <string name="cd_clear_search">Clear search</string>
+    <string name="cloud_server_url">https://badmintonapp-delta.vercel.app</string>
+</resources>
