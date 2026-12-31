@@ -63,6 +63,9 @@ interface BadmintonDao {
     @Query("SELECT * FROM match_scores ORDER BY isUpcoming DESC, date DESC, updatedAt DESC")
     fun observeMatchScores(): Flow<List<MatchScoreEntity>>
 
+    @Query("SELECT * FROM match_scores")
+    suspend fun getMatchScoresSnapshot(): List<MatchScoreEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertMatchScore(match: MatchScoreEntity)
 

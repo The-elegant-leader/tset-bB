@@ -1,6 +1,7 @@
 package com.example.ui
 
 import android.app.Application
+import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.BadmintonDatabase
@@ -11,22 +12,31 @@ import com.example.data.model.MatchScoreEntity
 import com.example.data.model.NotificationSettings
 import com.example.data.model.PlayerEntity
 import com.example.data.model.RecordTypes
+import com.example.data.remote.FirestoreRepository
 import com.example.data.repository.BadmintonRepository
 import com.example.data.repository.SyncResult
 import com.example.domain.BadmintonCalculator
 import com.example.domain.DateHelper
 import com.example.domain.MonthlyAnalysis
 import com.example.notifications.CourtNotificationHelper
+import com.example.ui.auth.GoogleAuthHelper
+import com.example.ui.auth.GoogleUserInfo
+import com.example.ui.auth.currentFirebaseGoogleUser
 import com.example.util.ConnectivityMonitor
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.UUID
 
 enum class AppTab(val label: String) {
@@ -48,6 +58,7 @@ data class BadmintonUiState(
     val matchScores: List<MatchScoreEntity> = emptyList(),
     val allRecords: List<CourtRecordEntity> = emptyList(),
     val playerSearchQuery: String = "",
+    val googleUser: GoogleUserInfo? = null,
     val cloudSession: CloudSession = CloudSession(),
     val offlineModeAccepted: Boolean = false,
     val notificationSettings: NotificationSettings = NotificationSettings(),
@@ -60,10 +71,13 @@ data class BadmintonUiState(
     ),
 ) {
     val requiresSignIn: Boolean
-        get() = !isLoading && !cloudSession.isConnected && !offlineModeAccepted
+        get() = !isLoading && googleUser == null && !cloudSession.isConnected && !offlineModeAccepted
 
     val isReadOnly: Boolean
-        get() = cloudSession.isConnected && !cloudSession.isAdmin
+        get() = googleUser == null && cloudSession.isConnected && !cloudSession.isAdmin
+
+    val accountScopeKey: String
+        get() = googleUser?.uid ?: cloudSession.username.takeIf { cloudSession.isConnected } ?: "local"
 
     val upcomingMatches: List<MatchScoreEntity>
         get() = matchScores.filter { it.isUpcoming }
@@ -102,7 +116,10 @@ class BadmintonViewModel(application: Application) : AndroidViewModel(applicatio
     private val appContext = application.applicationContext
     private val database = BadmintonDatabase.getInstance(application)
     private val prefs = SessionPreferences(application)
-    private val repository = BadmintonRepository(database.dao(), prefs)
+    private val firebaseConfigured = CourtNotificationHelper.isFirebaseConfigured(appContext)
+    private val firestoreRepository: FirestoreRepository? =
+        if (firebaseConfigured) runCatching { FirestoreRepository(appContext) }.getOrNull() else null
+    private val repository = BadmintonRepository(database.dao(), prefs, firestoreRepository)
 
     private val selectedDate = MutableStateFlow(DateHelper.todayIso())
     private val selectedMonth = MutableStateFlow(DateHelper.currentMonth())
@@ -110,7 +127,12 @@ class BadmintonViewModel(application: Application) : AndroidViewModel(applicatio
     private val isLoading = MutableStateFlow(true)
     private val isSyncing = MutableStateFlow(false)
     private val syncStatus = MutableStateFlow<String?>(null)
-    private val firebaseConfigured = CourtNotificationHelper.isFirebaseConfigured(appContext)
+    private val googleUser = MutableStateFlow<GoogleUserInfo?>(
+        if (firebaseConfigured) runCatching { currentFirebaseGoogleUser() }.getOrNull() else null,
+    )
+
+    private var firestoreSyncJob: Job? = null
+    private var autoSignInAttempted = false
 
     private val _toastMessage = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val toastMessage: SharedFlow<String> = _toastMessage.asSharedFlow()
@@ -123,6 +145,7 @@ class BadmintonViewModel(application: Application) : AndroidViewModel(applicatio
         val isSyncing: Boolean,
         val syncStatus: String?,
         val isOnline: Boolean,
+        val googleUser: GoogleUserInfo?,
     )
 
     private data class DataSnapshot(
@@ -138,7 +161,8 @@ class BadmintonViewModel(application: Application) : AndroidViewModel(applicatio
         combine(selectedDate, selectedMonth, searchQuery) { date, month, q -> Triple(date, month, q) },
         combine(isLoading, isSyncing, syncStatus) { loading, syncing, msg -> Triple(loading, syncing, msg) },
         ConnectivityMonitor.observeIsOnline(appContext),
-    ) { left, right, online ->
+        googleUser,
+    ) { left, right, online, gUser ->
         ControlState(
             selectedDate = left.first,
             selectedMonth = left.second,
@@ -147,6 +171,7 @@ class BadmintonViewModel(application: Application) : AndroidViewModel(applicatio
             isSyncing = right.second,
             syncStatus = right.third,
             isOnline = online,
+            googleUser = gUser,
         )
     }
 
@@ -175,6 +200,7 @@ class BadmintonViewModel(application: Application) : AndroidViewModel(applicatio
             matchScores = data.matches,
             allRecords = data.records,
             playerSearchQuery = ctrl.searchQuery,
+            googleUser = ctrl.googleUser,
             cloudSession = data.session,
             offlineModeAccepted = data.offlineAccepted,
             notificationSettings = data.notifySettings,
@@ -197,7 +223,122 @@ class BadmintonViewModel(application: Application) : AndroidViewModel(applicatio
                     repository.saveFcmToken(token)
                 }
             }
+            val existingGoogle = googleUser.value
+            if (existingGoogle != null) {
+                startFirestoreSync(existingGoogle.uid, bootstrapFirst = false)
+            }
             isLoading.value = false
+        }
+    }
+
+    override fun onCleared() {
+        firestoreSyncJob?.cancel()
+        super.onCleared()
+    }
+
+    fun attemptAutoGoogleSignIn(activityContext: Context) {
+        if (!firebaseConfigured || autoSignInAttempted) return
+        autoSignInAttempted = true
+        viewModelScope.launch {
+            if (googleUser.value != null) return@launch
+            val session = repository.cloudSession.first()
+            val offlineAccepted = repository.offlineModeAccepted.first()
+            if (session.isConnected || offlineAccepted) return@launch
+            val silentUser = GoogleAuthHelper.attemptAutoSignIn(activityContext) ?: return@launch
+            activateGoogleUser(silentUser)
+        }
+    }
+
+    fun signInWithGoogle(activityContext: Context) {
+        if (!firebaseConfigured) {
+            emitToast("Cloud sign-in is unavailable in this build.")
+            return
+        }
+        if (isSyncing.value) return
+        viewModelScope.launch {
+            isSyncing.value = true
+            syncStatus.value = "Signing in with Google..."
+            val result = GoogleAuthHelper.signInInteractive(activityContext)
+            result.fold(
+                onSuccess = { user ->
+                    activateGoogleUser(user)
+                },
+                onFailure = { err ->
+                    isSyncing.value = false
+                    val msg = err.message ?: "Google sign-in failed."
+                    syncStatus.value = msg
+                    emitToast(msg)
+                },
+            )
+        }
+    }
+
+    private suspend fun activateGoogleUser(user: GoogleUserInfo) {
+        isSyncing.value = true
+        syncStatus.value = "Connecting to your private cloud club..."
+        // Disconnect any previous Vercel server session when switching to Google Cloud
+        if (repository.cloudSession.first().isConnected) {
+            prefsClearOnlyIfVercel()
+        }
+        repository.setOfflineModeAccepted(false)
+        googleUser.value = user
+        startFirestoreSync(user.uid, bootstrapFirst = true)
+    }
+
+    private suspend fun prefsClearOnlyIfVercel() {
+        val session = repository.cloudSession.first()
+        if (session.isConnected) {
+            SessionPreferences(appContext).clearSession()
+        }
+    }
+
+    private fun startFirestoreSync(uid: String, bootstrapFirst: Boolean) {
+        val fs = firestoreRepository ?: run {
+            isSyncing.value = false
+            return
+        }
+        firestoreSyncJob?.cancel()
+        firestoreSyncJob = viewModelScope.launch {
+            if (bootstrapFirst) {
+                when (val result = repository.bootstrapFirestoreOnSignIn(uid)) {
+                    is SyncResult.Success -> {
+                        val latest = repository.getLatestRecordDate()
+                        if (latest != null && !latest.startsWith(DateHelper.currentMonth())) {
+                            selectedDate.value = latest
+                            selectedMonth.value = latest.take(7)
+                        }
+                        syncStatus.value = result.message
+                        emitToast(result.message)
+                    }
+                    is SyncResult.Error -> {
+                        syncStatus.value = result.message
+                        emitToast(result.message)
+                    }
+                }
+                isSyncing.value = false
+            }
+
+            launch {
+                fs.observeRecords(uid)
+                    .catch { emitToast("Cloud sync paused (offline or permission error)") }
+                    .collect { records ->
+                        repository.replaceLocalRecordsFromCloud(records)
+                    }
+            }
+            launch {
+                fs.observePlayers(uid)
+                    .catch { /* logged by repository */ }
+                    .collect { players ->
+                        repository.replaceLocalPlayersFromCloud(players)
+                    }
+            }
+            launch {
+                fs.observeMatches(uid)
+                    .catch { /* logged by repository */ }
+                    .collect { matches ->
+                        repository.replaceLocalMatchesFromCloud(matches)
+                    }
+            }
         }
     }
 
@@ -328,8 +469,11 @@ class BadmintonViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun savePlayerProfile(profile: PlayerEntity) {
         viewModelScope.launch {
-            repository.savePlayerProfile(profile)
-            emitToast("Saved offline profile for ${profile.name}")
+            val result = repository.savePlayerProfile(profile)
+            emitToast(
+                if (result is SyncResult.Success) "Saved profile for ${profile.name}"
+                else (result as SyncResult.Error).message,
+            )
         }
     }
 
@@ -376,18 +520,22 @@ class BadmintonViewModel(application: Application) : AndroidViewModel(applicatio
                 notes = notes.trim(),
                 updatedAt = System.currentTimeMillis(),
             )
-            repository.saveMatchScore(entity)
+            val result = repository.saveMatchScore(entity)
             emitToast(
-                if (isUpcoming) "Scheduled match saved offline"
-                else "Match score cached offline",
+                if (result is SyncResult.Error) result.message
+                else if (isUpcoming) "Scheduled match saved"
+                else "Match score saved",
             )
         }
     }
 
     fun deleteMatchScore(id: String) {
         viewModelScope.launch {
-            repository.deleteMatchScore(id)
-            emitToast("Match deleted from offline cache")
+            val result = repository.deleteMatchScore(id)
+            emitToast(
+                if (result is SyncResult.Error) result.message
+                else "Match deleted",
+            )
         }
     }
 
@@ -455,8 +603,6 @@ class BadmintonViewModel(application: Application) : AndroidViewModel(applicatio
         emitToast(if (posted) "Booking alert sent" else "Grant notification permission first")
     }
 
-
-
     fun continueOffline() {
         viewModelScope.launch {
             syncStatus.value = null
@@ -498,7 +644,12 @@ class BadmintonViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             isSyncing.value = true
             syncStatus.value = "Syncing from cloud..."
-            val result = repository.syncFromCloud()
+            val gUser = googleUser.value
+            val result = if (gUser != null) {
+                repository.pullAllFromFirestore(gUser.uid)
+            } else {
+                repository.syncFromCloud()
+            }
             isSyncing.value = false
             syncStatus.value = when (result) {
                 is SyncResult.Success -> result.message
@@ -512,8 +663,12 @@ class BadmintonViewModel(application: Application) : AndroidViewModel(applicatio
         if (isSyncing.value) return
         viewModelScope.launch {
             isSyncing.value = true
-            syncStatus.value = "Pushing local records..."
-            val result = repository.pushLocalToCloud()
+            syncStatus.value = "Uploading local records..."
+            val result = if (googleUser.value != null) {
+                repository.pushAllLocalToFirestore()
+            } else {
+                repository.pushLocalToCloud()
+            }
             isSyncing.value = false
             syncStatus.value = when (result) {
                 is SyncResult.Success -> result.message
@@ -523,9 +678,17 @@ class BadmintonViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun disconnectCloud() {
+    fun disconnectCloud(context: Context = appContext) {
         viewModelScope.launch {
-            repository.disconnectCloud()
+            withContext(NonCancellable) {
+                firestoreSyncJob?.cancel()
+                firestoreSyncJob = null
+                if (googleUser.value != null) {
+                    GoogleAuthHelper.signOut(context)
+                    googleUser.value = null
+                }
+                repository.disconnectCloud()
+            }
             syncStatus.value = "Switched to local mode"
             emitToast("Signed out of cloud sync")
         }

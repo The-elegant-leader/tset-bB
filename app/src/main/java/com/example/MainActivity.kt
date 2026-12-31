@@ -52,6 +52,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -152,6 +153,12 @@ fun BadmintonLogApp(
         }
     }
 
+    LaunchedEffect(state.isLoading) {
+        if (!state.isLoading) {
+            viewModel.attemptAutoGoogleSignIn(context)
+        }
+    }
+
     BackHandler(enabled = currentTab != AppTab.COURT) {
         currentTab = AppTab.COURT
     }
@@ -176,14 +183,23 @@ fun BadmintonLogApp(
     if (state.requiresSignIn) {
         SignInScreen(
             defaultServerUrl = state.cloudSession.serverUrl,
+            isFirebaseConfigured = state.isFirebaseConfigured,
             isSigningIn = state.isSyncing,
-            errorMessage = state.syncStatusMessage?.takeIf { !it.startsWith("Signing in") && !it.startsWith("Synced") && !it.startsWith("Switched") },
+            errorMessage = state.syncStatusMessage?.takeIf {
+                !it.startsWith("Signing in") &&
+                    !it.startsWith("Connecting") &&
+                    !it.startsWith("Synced") &&
+                    !it.startsWith("Uploaded") &&
+                    !it.startsWith("Switched")
+            },
+            onGoogleSignIn = { viewModel.signInWithGoogle(context) },
             onSignIn = viewModel::connectCloud,
             onContinueOffline = viewModel::continueOffline,
         )
         return
     }
 
+    key(state.accountScopeKey) {
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
@@ -333,10 +349,11 @@ fun BadmintonLogApp(
                                 onAddPlayer = viewModel::addPlayer,
                                 onSavePlayerProfile = viewModel::savePlayerProfile,
                                 onRemovePlayer = viewModel::removePlayer,
+                                onGoogleSignIn = { viewModel.signInWithGoogle(context) },
                                 onConnectCloud = viewModel::connectCloud,
                                 onSyncDown = viewModel::syncFromCloud,
                                 onPushUp = viewModel::pushLocalToCloud,
-                                onDisconnectCloud = viewModel::disconnectCloud,
+                                onDisconnectCloud = { viewModel.disconnectCloud(context) },
                                 onClearAllLocal = viewModel::clearAllLocalRecords,
                                 modifier = paneModifier,
                             )
@@ -426,5 +443,6 @@ fun BadmintonLogApp(
                 )
             }
         }
+    }
     }
 }

@@ -23,6 +23,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
@@ -32,9 +33,11 @@ import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -72,8 +75,10 @@ import com.example.ui.theme.TealDeep
 @Composable
 fun SignInScreen(
     defaultServerUrl: String,
+    isFirebaseConfigured: Boolean,
     isSigningIn: Boolean,
     errorMessage: String?,
+    onGoogleSignIn: () -> Unit,
     onSignIn: (serverUrl: String, username: String, password: String) -> Unit,
     onContinueOffline: () -> Unit,
 ) {
@@ -83,6 +88,7 @@ fun SignInScreen(
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
+    var showClubServerLogin by remember { mutableStateOf(!isFirebaseConfigured) }
     var showServerField by remember { mutableStateOf(false) }
 
     val previewPainter = if (LocalInspectionMode.current) {
@@ -163,7 +169,7 @@ fun SignInScreen(
                 }
             }
 
-            // Login form card
+            // Sign-in card
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(22.dp),
@@ -177,66 +183,77 @@ fun SignInScreen(
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
-                            text = "Sign in",
+                            text = "Start your club",
                             style = MaterialTheme.typography.headlineSmall,
                             color = MaterialTheme.colorScheme.primary,
                         )
                         Text(
-                            text = "Enter your club username and password to load your players, attendance, and shared expenses.",
+                            text = "Sign in with Google to get your own private cloud-synced database, or connect to an existing club server.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
 
-                    OutlinedTextField(
-                        value = username,
-                        onValueChange = { username = it },
-                        singleLine = true,
-                        enabled = !isSigningIn,
-                        label = { Text("User name") },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Default.Person,
-                                contentDescription = null,
-                            )
-                        },
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("signin_username_input"),
-                    )
-
-                    OutlinedTextField(
-                        value = password,
-                        onValueChange = { password = it },
-                        singleLine = true,
-                        enabled = !isSigningIn,
-                        label = { Text("Password") },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Default.Lock,
-                                contentDescription = null,
-                            )
-                        },
-                        visualTransformation = if (passwordVisible) {
-                            VisualTransformation.None
-                        } else {
-                            PasswordVisualTransformation()
-                        },
-                        trailingIcon = {
-                            IconButton(onClick = { passwordVisible = !passwordVisible }) {
-                                Icon(
-                                    imageVector = if (passwordVisible) Icons.Default.VisibilityOff
-                                    else Icons.Default.Visibility,
-                                    contentDescription = if (passwordVisible) "Hide password" else "Show password",
+                    if (isFirebaseConfigured) {
+                        Button(
+                            onClick = onGoogleSignIn,
+                            enabled = !isSigningIn,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(52.dp)
+                                .testTag("signin_google_button"),
+                        ) {
+                            if (isSigningIn) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(20.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary,
                                 )
+                                Spacer(Modifier.width(10.dp))
+                                Text("Connecting...")
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Default.AccountCircle,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Text("Continue with Google")
                             }
-                        },
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("signin_password_input"),
-                    )
+                        }
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                        ) {
+                            HorizontalDivider(modifier = Modifier.weight(1f))
+                            Text(
+                                text = "OR",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            HorizontalDivider(modifier = Modifier.weight(1f))
+                        }
+
+                        OutlinedButton(
+                            onClick = { showClubServerLogin = !showClubServerLogin },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("toggle_club_server_login"),
+                        ) {
+                            Text("Club server login (existing members)")
+                            Spacer(Modifier.width(6.dp))
+                            Icon(
+                                imageVector = if (showClubServerLogin) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
 
                     if (!errorMessage.isNullOrBlank()) {
                         Text(
@@ -246,54 +263,111 @@ fun SignInScreen(
                         )
                     }
 
-                    Button(
-                        onClick = {
-                            onSignIn(serverUrl, username, password)
-                            password = ""
-                        },
-                        enabled = !isSigningIn && username.isNotBlank() && password.isNotBlank(),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(52.dp)
-                            .testTag("signin_submit_button"),
-                    ) {
-                        if (isSigningIn) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(20.dp),
-                                strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.onPrimary,
-                            )
-                            Spacer(Modifier.width(10.dp))
-                            Text("Signing in...")
-                        } else {
-                            Text("Sign in")
-                        }
-                    }
-
-                    TextButton(
-                        onClick = { showServerField = !showServerField },
-                        modifier = Modifier.align(Alignment.Start),
-                    ) {
-                        Text("Server settings")
-                        Spacer(Modifier.width(4.dp))
-                        Icon(
-                            imageVector = if (showServerField) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                        )
-                    }
-
-                    AnimatedVisibility(visible = showServerField) {
-                        OutlinedTextField(
-                            value = serverUrl,
-                            onValueChange = { serverUrl = it },
-                            singleLine = true,
-                            enabled = !isSigningIn,
-                            label = { Text("Club server URL") },
-                            shape = RoundedCornerShape(12.dp),
+                    AnimatedVisibility(visible = showClubServerLogin) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier.fillMaxWidth(),
-                        )
+                        ) {
+                            OutlinedTextField(
+                                value = username,
+                                onValueChange = { username = it },
+                                singleLine = true,
+                                enabled = !isSigningIn,
+                                label = { Text("User name") },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Default.Person,
+                                        contentDescription = null,
+                                    )
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("signin_username_input"),
+                            )
+
+                            OutlinedTextField(
+                                value = password,
+                                onValueChange = { password = it },
+                                singleLine = true,
+                                enabled = !isSigningIn,
+                                label = { Text("Password") },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Default.Lock,
+                                        contentDescription = null,
+                                    )
+                                },
+                                visualTransformation = if (passwordVisible) {
+                                    VisualTransformation.None
+                                } else {
+                                    PasswordVisualTransformation()
+                                },
+                                trailingIcon = {
+                                    IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                                        Icon(
+                                            imageVector = if (passwordVisible) Icons.Default.VisibilityOff
+                                            else Icons.Default.Visibility,
+                                            contentDescription = if (passwordVisible) "Hide password" else "Show password",
+                                        )
+                                    }
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("signin_password_input"),
+                            )
+
+                            Button(
+                                onClick = {
+                                    onSignIn(serverUrl, username, password)
+                                    password = ""
+                                },
+                                enabled = !isSigningIn && username.isNotBlank() && password.isNotBlank(),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(50.dp)
+                                    .testTag("signin_submit_button"),
+                            ) {
+                                if (isSigningIn) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.onPrimary,
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Signing in...")
+                                } else {
+                                    Text("Sign in to club server")
+                                }
+                            }
+
+                            TextButton(
+                                onClick = { showServerField = !showServerField },
+                                modifier = Modifier.align(Alignment.Start),
+                            ) {
+                                Text("Server settings")
+                                Spacer(Modifier.width(4.dp))
+                                Icon(
+                                    imageVector = if (showServerField) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+
+                            AnimatedVisibility(visible = showServerField) {
+                                OutlinedTextField(
+                                    value = serverUrl,
+                                    onValueChange = { serverUrl = it },
+                                    singleLine = true,
+                                    enabled = !isSigningIn,
+                                    label = { Text("Club server URL") },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        }
                     }
                 }
             }

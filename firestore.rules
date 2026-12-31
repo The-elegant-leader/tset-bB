@@ -1,0 +1,167 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.matches('^[a-zA-Z0-9._-]{1,128}$');
+    }
+
+    function isValidIsoDate(d) {
+      return d is string && d.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function isValidOptionalString(data, key, maxLen) {
+      return !(key in data) || data[key] == null || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isValidCourtRecord(data) {
+      let allowedKeys = [
+        'entityId',
+        'date',
+        'recordType',
+        'name',
+        'value',
+        'amount',
+        'sponsor',
+        'person',
+        'createdAt',
+        'updatedAt'
+      ];
+      let requiredKeys = [
+        'entityId',
+        'date',
+        'recordType',
+        'value',
+        'amount',
+        'createdAt',
+        'updatedAt'
+      ];
+      return data.keys().hasAll(requiredKeys)
+        && data.keys().hasOnly(allowedKeys)
+        && data.entityId is string && data.entityId.size() >= 1 && data.entityId.size() <= 200
+        && isValidIsoDate(data.date)
+        && data.recordType in ['participation', 'expense', 'shuttle']
+        && isValidOptionalString(data, 'name', 100)
+        && data.value is int && data.value >= 0 && data.value <= 100
+        && data.amount is number && data.amount >= 0 && data.amount <= 10000000
+        && isValidOptionalString(data, 'sponsor', 100)
+        && isValidOptionalString(data, 'person', 100)
+        && data.createdAt is timestamp && data.createdAt <= request.time
+        && data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidPlayerProfile(data) {
+      let allowedKeys = [
+        'name',
+        'sortOrder',
+        'nickname',
+        'preferredRole',
+        'skillLevel',
+        'phone',
+        'notes',
+        'createdAt',
+        'updatedAt'
+      ];
+      return data.keys().hasAll(allowedKeys)
+        && data.keys().hasOnly(allowedKeys)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 10000
+        && data.nickname is string && data.nickname.size() <= 60
+        && data.preferredRole in ['Singles', 'Doubles', 'Mixed']
+        && data.skillLevel in ['Club', 'Intermediate', 'Advanced']
+        && data.phone is string && data.phone.size() <= 40
+        && data.notes is string && data.notes.size() <= 500
+        && data.createdAt is timestamp && data.createdAt <= request.time
+        && data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidMatchScore(data) {
+      let allowedKeys = [
+        'entityId',
+        'date',
+        'timeLabel',
+        'courtLabel',
+        'matchType',
+        'teamA',
+        'teamB',
+        'set1Score',
+        'set2Score',
+        'set3Score',
+        'winner',
+        'upcoming',
+        'notes',
+        'createdAt',
+        'updatedAt'
+      ];
+      return data.keys().hasAll(allowedKeys)
+        && data.keys().hasOnly(allowedKeys)
+        && data.entityId is string && data.entityId.size() >= 1 && data.entityId.size() <= 200
+        && isValidIsoDate(data.date)
+        && data.timeLabel is string && data.timeLabel.size() <= 40
+        && data.courtLabel is string && data.courtLabel.size() <= 60
+        && data.matchType is string && data.matchType.size() <= 40
+        && data.teamA is string && data.teamA.size() >= 1 && data.teamA.size() <= 120
+        && data.teamB is string && data.teamB.size() >= 1 && data.teamB.size() <= 120
+        && data.set1Score is string && data.set1Score.size() <= 40
+        && data.set2Score is string && data.set2Score.size() <= 40
+        && data.set3Score is string && data.set3Score.size() <= 40
+        && data.winner is string && data.winner.size() <= 120
+        && data.upcoming is bool
+        && data.notes is string && data.notes.size() <= 500
+        && data.createdAt is timestamp && data.createdAt <= request.time
+        && data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /users/{userId} {
+      match /records/{recordId} {
+        allow get: if isOwner(userId) && isValidId(recordId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(recordId)
+          && isValidCourtRecord(request.resource.data);
+        allow update: if isOwner(userId) && isValidId(recordId)
+          && isValidCourtRecord(request.resource.data)
+          && request.resource.data.createdAt == resource.data.createdAt
+          && request.resource.data.entityId == resource.data.entityId;
+        allow delete: if isOwner(userId) && isValidId(recordId);
+      }
+
+      match /players/{playerId} {
+        allow get: if isOwner(userId) && isValidId(playerId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(playerId)
+          && isValidPlayerProfile(request.resource.data);
+        allow update: if isOwner(userId) && isValidId(playerId)
+          && isValidPlayerProfile(request.resource.data)
+          && request.resource.data.createdAt == resource.data.createdAt
+          && request.resource.data.name == resource.data.name;
+        allow delete: if isOwner(userId) && isValidId(playerId);
+      }
+
+      match /matches/{matchId} {
+        allow get: if isOwner(userId) && isValidId(matchId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(matchId)
+          && isValidMatchScore(request.resource.data);
+        allow update: if isOwner(userId) && isValidId(matchId)
+          && isValidMatchScore(request.resource.data)
+          && request.resource.data.createdAt == resource.data.createdAt
+          && request.resource.data.entityId == resource.data.entityId;
+        allow delete: if isOwner(userId) && isValidId(matchId);
+      }
+    }
+
+    // Default deny everything else
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.CloudUpload
@@ -35,6 +36,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -77,6 +79,7 @@ fun ClubScreen(
     onAddPlayer: (String) -> Unit,
     onSavePlayerProfile: (PlayerEntity) -> Unit,
     onRemovePlayer: (String) -> Unit,
+    onGoogleSignIn: () -> Unit,
     onConnectCloud: (serverUrl: String, username: String, password: String) -> Unit,
     onSyncDown: () -> Unit,
     onPushUp: () -> Unit,
@@ -176,6 +179,9 @@ fun ClubScreen(
         }
 
         item(key = "cloud_sync") {
+            val isGoogleConnected = state.googleUser != null
+            val isVercelConnected = state.cloudSession.isConnected
+            val isAnyConnected = isGoogleConnected || isVercelConnected
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(20.dp),
@@ -193,26 +199,26 @@ fun ClubScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Icon(
-                                imageVector = if (state.cloudSession.isConnected) Icons.Default.CloudDone
+                                imageVector = if (isAnyConnected) Icons.Default.CloudDone
                                 else Icons.Default.CloudSync,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
                             )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = if (state.cloudSession.isConnected) {
-                                        "Connected to Shared Database"
-                                    } else {
-                                        "Live Website Sync (Optional)"
+                                    text = when {
+                                        isGoogleConnected -> "Google Cloud Club (Live Sync)"
+                                        isVercelConnected -> "Connected to Shared Database"
+                                        else -> "Cloud Sync (Optional)"
                                     },
                                     style = MaterialTheme.typography.titleMedium,
                                     color = MaterialTheme.colorScheme.onSurface,
                                 )
                                 Text(
-                                    text = if (state.cloudSession.isConnected) {
-                                        "Signed in as ${state.cloudSession.username} (${if (state.cloudSession.isAdmin) "read & write" else "read only"})"
-                                    } else {
-                                        "Sign in with your badmintonapp-delta.vercel.app account to sync live Supabase records."
+                                    text = when {
+                                        isGoogleConnected -> "Private Firestore database · ${state.googleUser?.email.orEmpty()}"
+                                        isVercelConnected -> "Signed in as ${state.cloudSession.username} (${if (state.cloudSession.isAdmin) "read & write" else "read only"})"
+                                        else -> "Sign in with Google for your own private cloud club, or connect to badmintonapp-delta.vercel.app."
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -220,7 +226,7 @@ fun ClubScreen(
                             }
                         }
 
-                        if (state.cloudSession.isConnected) {
+                        if (isAnyConnected) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -250,7 +256,7 @@ fun ClubScreen(
                                         Text("Pull Cloud")
                                     }
                                 }
-                                if (state.cloudSession.isAdmin) {
+                                if (isGoogleConnected || state.cloudSession.isAdmin) {
                                     OutlinedButton(
                                         onClick = onPushUp,
                                         enabled = !state.isSyncing,
@@ -283,6 +289,38 @@ fun ClubScreen(
                                 Text("Sign out")
                             }
                         } else {
+                            if (state.isFirebaseConfigured) {
+                                Button(
+                                    onClick = onGoogleSignIn,
+                                    enabled = !state.isSyncing,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(50.dp)
+                                        .testTag("club_google_signin_button"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.AccountCircle,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Continue with Google")
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                                ) {
+                                    HorizontalDivider(modifier = Modifier.weight(1f))
+                                    Text(
+                                        text = "OR CLUB SERVER",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    HorizontalDivider(modifier = Modifier.weight(1f))
+                                }
+                            }
                             OutlinedTextField(
                                 value = serverUrl,
                                 onValueChange = { serverUrl = it },
@@ -325,7 +363,7 @@ fun ClubScreen(
                                     .fillMaxWidth()
                                     .testTag("cloud_password_input"),
                             )
-                            Button(
+                            OutlinedButton(
                                 onClick = {
                                     onConnectCloud(serverUrl, username, password)
                                     password = ""
@@ -341,10 +379,9 @@ fun ClubScreen(
                                     CircularProgressIndicator(
                                         modifier = Modifier.size(18.dp),
                                         strokeWidth = 2.dp,
-                                        color = MaterialTheme.colorScheme.onPrimary,
                                     )
                                 } else {
-                                    Text("Sign in & Sync")
+                                    Text("Sign in & Sync Server")
                                 }
                             }
                         }

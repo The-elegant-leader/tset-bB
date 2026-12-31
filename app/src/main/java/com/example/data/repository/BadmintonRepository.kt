@@ -9,8 +9,11 @@ import com.example.data.model.NotificationSettings
 import com.example.data.model.PlayerEntity
 import com.example.data.model.RecordTypes
 import com.example.data.remote.BadmintonApiFactory
+import com.example.data.remote.FirestoreRepository
 import com.example.data.remote.LoginRequest
 import com.example.data.remote.toDto
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -23,6 +26,7 @@ sealed interface SyncResult {
 class BadmintonRepository(
     private val dao: BadmintonDao,
     private val prefs: SessionPreferences,
+    private val firestoreRepository: FirestoreRepository? = null,
 ) {
     val allRecords: Flow<List<CourtRecordEntity>> = dao.observeAllRecords()
     val players: Flow<List<PlayerEntity>> = dao.observePlayers()
@@ -32,6 +36,9 @@ class BadmintonRepository(
     val offlineModeAccepted: Flow<Boolean> = prefs.offlineModeAccepted
     val notificationSettings: Flow<NotificationSettings> = prefs.notificationSettings
 
+    private fun isGoogleCloudActive(): Boolean =
+        firestoreRepository != null && runCatching { Firebase.auth.currentUser != null }.getOrDefault(false)
+
     suspend fun setOfflineModeAccepted(accepted: Boolean) {
         prefs.setOfflineModeAccepted(accepted)
     }
@@ -39,16 +46,24 @@ class BadmintonRepository(
     suspend fun getLatestRecordDate(): String? =
         dao.getAllRecordsSnapshot().maxByOrNull { it.date }?.date
 
-    suspend fun savePlayerProfile(player: PlayerEntity) {
+    suspend fun savePlayerProfile(player: PlayerEntity): SyncResult {
         dao.upsertPlayer(player)
+        return pushPlayerToFirestoreIfActive(player)
     }
 
-    suspend fun saveMatchScore(match: MatchScoreEntity) {
+    suspend fun saveMatchScore(match: MatchScoreEntity): SyncResult {
         dao.upsertMatchScore(match)
+        return pushMatchToFirestoreIfActive(match)
     }
 
-    suspend fun deleteMatchScore(id: String) {
+    suspend fun deleteMatchScore(id: String): SyncResult {
         dao.deleteMatchScore(id)
+        if (!isGoogleCloudActive()) return SyncResult.Success("Removed locally")
+        val fs = firestoreRepository ?: return SyncResult.Success("Removed locally")
+        return fs.deleteMatch(id).fold(
+            onSuccess = { SyncResult.Success("Removed & synced") },
+            onFailure = { SyncResult.Error("Removed locally (cloud sync pending)") },
+        )
     }
 
     suspend fun setNotifyMatches(enabled: Boolean) {
@@ -67,11 +82,74 @@ class BadmintonRepository(
         dao.deleteAllRecords()
     }
 
+    suspend fun clearAllLocalUserData() {
+        dao.deleteAllRecords()
+        dao.deleteAllPlayers()
+        dao.deleteAllMatchScores()
+    }
+
+    suspend fun hasLocalData(): Boolean =
+        dao.getRecordCount() > 0 || dao.getPlayerCount() > 0 || dao.getMatchScoreCount() > 0
+
+    // Mirror remote Firestore snapshots into local Room cache
+    suspend fun replaceLocalRecordsFromCloud(records: List<CourtRecordEntity>) {
+        dao.deleteAllRecords()
+        if (records.isNotEmpty()) dao.upsertRecords(records)
+    }
+
+    suspend fun replaceLocalPlayersFromCloud(players: List<PlayerEntity>) {
+        dao.deleteAllPlayers()
+        if (players.isNotEmpty()) dao.upsertPlayers(players)
+    }
+
+    suspend fun replaceLocalMatchesFromCloud(matches: List<MatchScoreEntity>) {
+        dao.deleteAllMatchScores()
+        if (matches.isNotEmpty()) dao.upsertMatchScores(matches)
+    }
+
+    suspend fun bootstrapFirestoreOnSignIn(uid: String): SyncResult {
+        val fs = firestoreRepository ?: return SyncResult.Error("Firestore is unavailable.")
+        val remoteHasData = fs.hasAnyRemoteData(uid).getOrElse { err ->
+            return SyncResult.Error("Could not reach cloud: ${err.localizedMessage ?: "network error"}")
+        }
+        return if (!remoteHasData && hasLocalData()) {
+            pushAllLocalToFirestore()
+        } else {
+            pullAllFromFirestore(uid)
+        }
+    }
+
+    suspend fun pullAllFromFirestore(uid: String): SyncResult {
+        val fs = firestoreRepository ?: return SyncResult.Error("Firestore is unavailable.")
+        return fs.fetchAllOnce(uid).fold(
+            onSuccess = { (records, players, matches) ->
+                replaceLocalRecordsFromCloud(records)
+                replaceLocalPlayersFromCloud(players)
+                replaceLocalMatchesFromCloud(matches)
+                SyncResult.Success("Synced ${records.size} records & ${players.size} players")
+            },
+            onFailure = { err ->
+                SyncResult.Error("Cloud sync failed: ${err.localizedMessage ?: "network error"}")
+            },
+        )
+    }
+
+    suspend fun pushAllLocalToFirestore(): SyncResult {
+        val fs = firestoreRepository ?: return SyncResult.Error("Firestore is unavailable.")
+        val records = dao.getAllRecordsSnapshot()
+        val players = dao.getPlayersSnapshot()
+        val matches = dao.getMatchScoresSnapshot()
+        return fs.pushAllLocal(records, players, matches).fold(
+            onSuccess = { count -> SyncResult.Success("Uploaded $count items to your cloud club") },
+            onFailure = { err -> SyncResult.Error("Cloud upload failed: ${err.localizedMessage ?: "network error"}") },
+        )
+    }
+
     suspend fun setParticipation(date: String, playerName: String, value: Int): SyncResult {
         val id = CourtRecordEntity.participationId(date, playerName)
         return if (value <= 0) {
             dao.deleteRecordById(id)
-            pushDeleteIfAdmin(id)
+            pushDeleteRecord(id)
         } else {
             val entity = CourtRecordEntity(
                 id = id,
@@ -81,26 +159,27 @@ class BadmintonRepository(
                 value = value,
             )
             dao.upsertRecord(entity)
-            pushUpsertIfAdmin(entity)
+            pushUpsertRecord(entity)
         }
     }
 
     suspend fun saveExpense(date: String, amount: Double?, sponsor: String): SyncResult {
         val cleanSponsor = sponsor.trim()
         val id = CourtRecordEntity.expenseId(date, cleanSponsor)
-        // Also remove any conflicting blank-sponsor entry on the same date if setting a named sponsor
         val existingDayExpenses = dao.getRecordsForDate(date)
             .filter { it.recordType == RecordTypes.EXPENSE }
-        if (amount == null || amount <= 0.0) {
+        return if (amount == null || amount <= 0.0) {
             dao.deleteRecordById(id)
             if (cleanSponsor.isNotEmpty()) {
-                val fallback = existingDayExpenses.firstOrNull { it.sponsor == cleanSponsor || it.id == "expense:$date" }
+                val fallback = existingDayExpenses.firstOrNull {
+                    it.sponsor == cleanSponsor || it.id == "expense:$date"
+                }
                 if (fallback != null && fallback.id != id) {
                     dao.deleteRecordById(fallback.id)
-                    pushDeleteIfAdmin(fallback.id)
+                    pushDeleteRecord(fallback.id)
                 }
             }
-            return pushDeleteIfAdmin(id)
+            pushDeleteRecord(id)
         } else {
             val entity = CourtRecordEntity(
                 id = id,
@@ -110,16 +189,16 @@ class BadmintonRepository(
                 sponsor = cleanSponsor.ifBlank { RecordTypes.ALL_PARTICIPANTS },
             )
             dao.upsertRecord(entity)
-            return pushUpsertIfAdmin(entity)
+            pushUpsertRecord(entity)
         }
     }
 
     suspend fun saveShuttle(date: String, amount: Double?, sponsor: String): SyncResult {
         val cleanSponsor = sponsor.trim()
         val id = CourtRecordEntity.shuttleId(date, cleanSponsor)
-        if (amount == null || amount <= 0.0) {
+        return if (amount == null || amount <= 0.0) {
             dao.deleteRecordById(id)
-            return pushDeleteIfAdmin(id)
+            pushDeleteRecord(id)
         } else {
             val entity = CourtRecordEntity(
                 id = id,
@@ -129,18 +208,27 @@ class BadmintonRepository(
                 sponsor = cleanSponsor.ifBlank { RecordTypes.ALL_PARTICIPANTS },
             )
             dao.upsertRecord(entity)
-            return pushUpsertIfAdmin(entity)
+            pushUpsertRecord(entity)
         }
     }
 
     suspend fun deleteRecord(id: String): SyncResult {
         dao.deleteRecordById(id)
-        return pushDeleteIfAdmin(id)
+        return pushDeleteRecord(id)
     }
 
     suspend fun clearDate(date: String): SyncResult {
         val toDelete = dao.getRecordsForDate(date).map { it.id }
         dao.deleteAllForDate(date)
+        if (isGoogleCloudActive()) {
+            val fs = firestoreRepository
+            if (fs != null) {
+                return fs.deleteRecords(toDelete).fold(
+                    onSuccess = { SyncResult.Success("Cleared $date in cloud") },
+                    onFailure = { SyncResult.Error("Cleared locally (cloud sync pending)") },
+                )
+            }
+        }
         val session = prefs.cloudSession.first()
         if (!session.isConnected || !session.isAdmin) return SyncResult.Success("Cleared $date")
         return runCatching {
@@ -160,12 +248,17 @@ class BadmintonRepository(
         val current = dao.getPlayersSnapshot()
         if (current.any { it.name.equals(trimmed, ignoreCase = true) }) return false
         val nextOrder = (current.maxOfOrNull { it.sortOrder } ?: -1) + 1
-        dao.upsertPlayer(PlayerEntity(name = trimmed, sortOrder = nextOrder))
+        val player = PlayerEntity(name = trimmed, sortOrder = nextOrder)
+        dao.upsertPlayer(player)
+        pushPlayerToFirestoreIfActive(player)
         return true
     }
 
     suspend fun removePlayer(name: String) {
         dao.deletePlayer(name)
+        if (isGoogleCloudActive()) {
+            firestoreRepository?.deletePlayer(name)
+        }
     }
 
     suspend fun connectCloud(serverUrl: String, username: String, password: String): SyncResult {
@@ -221,7 +314,6 @@ class BadmintonRepository(
             if (entities.isNotEmpty()) {
                 dao.upsertRecords(entities)
             }
-            // Populate local roster with every original player & named sponsor from the cloud database
             val existingPlayers = dao.getPlayersSnapshot().map { it.name }.toMutableSet()
             var nextOrder = (dao.getPlayersSnapshot().maxOfOrNull { it.sortOrder } ?: -1) + 1
             val discoveredNames = sortedSetOf<String>()
@@ -272,8 +364,51 @@ class BadmintonRepository(
 
     suspend fun disconnectCloud() {
         prefs.clearSession()
-        dao.deleteAllRecords()
-        dao.deleteAllPlayers()
+        clearAllLocalUserData()
+    }
+
+    private suspend fun pushPlayerToFirestoreIfActive(player: PlayerEntity): SyncResult {
+        if (!isGoogleCloudActive()) return SyncResult.Success("Saved locally")
+        val fs = firestoreRepository ?: return SyncResult.Success("Saved locally")
+        return fs.upsertPlayer(player).fold(
+            onSuccess = { SyncResult.Success("Saved & synced") },
+            onFailure = { SyncResult.Error("Saved locally (cloud sync pending)") },
+        )
+    }
+
+    private suspend fun pushMatchToFirestoreIfActive(match: MatchScoreEntity): SyncResult {
+        if (!isGoogleCloudActive()) return SyncResult.Success("Saved locally")
+        val fs = firestoreRepository ?: return SyncResult.Success("Saved locally")
+        return fs.upsertMatch(match).fold(
+            onSuccess = { SyncResult.Success("Saved & synced") },
+            onFailure = { SyncResult.Error("Saved locally (cloud sync pending)") },
+        )
+    }
+
+    private suspend fun pushUpsertRecord(entity: CourtRecordEntity): SyncResult {
+        if (isGoogleCloudActive()) {
+            val fs = firestoreRepository
+            if (fs != null) {
+                return fs.upsertRecord(entity).fold(
+                    onSuccess = { SyncResult.Success("Saved & synced") },
+                    onFailure = { SyncResult.Error("Saved locally (cloud sync pending)") },
+                )
+            }
+        }
+        return pushUpsertIfAdmin(entity)
+    }
+
+    private suspend fun pushDeleteRecord(id: String): SyncResult {
+        if (isGoogleCloudActive()) {
+            val fs = firestoreRepository
+            if (fs != null) {
+                return fs.deleteRecord(id).fold(
+                    onSuccess = { SyncResult.Success("Removed & synced") },
+                    onFailure = { SyncResult.Error("Removed locally (cloud sync pending)") },
+                )
+            }
+        }
+        return pushDeleteIfAdmin(id)
     }
 
     private suspend fun pushUpsertIfAdmin(entity: CourtRecordEntity): SyncResult {

@@ -1,0 +1,92 @@
+{
+  "entities": {
+    "CourtRecord": {
+      "title": "CourtRecord",
+      "description": "A single attendance entry, court booking expense, or shuttle purchase owned by one user.",
+      "type": "object",
+      "properties": {
+        "entityId": { "type": "string", "description": "Original Room primary key string (lossless across spaces/colons)." },
+        "date": { "type": "string", "description": "ISO date YYYY-MM-DD." },
+        "recordType": { "type": "string", "enum": ["participation", "expense", "shuttle"] },
+        "name": { "type": ["string", "null"], "description": "Player name for participation records." },
+        "value": { "type": "integer", "description": "Session count (0-100)." },
+        "amount": { "type": "number", "description": "Expense amount in currency units." },
+        "sponsor": { "type": ["string", "null"], "description": "Sponsor name or 'All participants'." },
+        "person": { "type": ["string", "null"], "description": "Optional associated person label." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["entityId", "date", "recordType", "value", "amount", "createdAt", "updatedAt"]
+    },
+    "PlayerProfile": {
+      "title": "PlayerProfile",
+      "description": "Club roster member profile owned by one user.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "sortOrder": { "type": "integer" },
+        "nickname": { "type": "string" },
+        "preferredRole": { "type": "string", "enum": ["Singles", "Doubles", "Mixed"] },
+        "skillLevel": { "type": "string", "enum": ["Club", "Intermediate", "Advanced"] },
+        "phone": { "type": "string" },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "sortOrder", "nickname", "preferredRole", "skillLevel", "phone", "notes", "createdAt", "updatedAt"]
+    },
+    "MatchScore": {
+      "title": "MatchScore",
+      "description": "Saved match score or upcoming scheduled match owned by one user.",
+      "type": "object",
+      "properties": {
+        "entityId": { "type": "string" },
+        "date": { "type": "string" },
+        "timeLabel": { "type": "string" },
+        "courtLabel": { "type": "string" },
+        "matchType": { "type": "string" },
+        "teamA": { "type": "string" },
+        "teamB": { "type": "string" },
+        "set1Score": { "type": "string" },
+        "set2Score": { "type": "string" },
+        "set3Score": { "type": "string" },
+        "winner": { "type": "string" },
+        "upcoming": { "type": "boolean" },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "entityId",
+        "date",
+        "timeLabel",
+        "courtLabel",
+        "matchType",
+        "teamA",
+        "teamB",
+        "set1Score",
+        "set2Score",
+        "set3Score",
+        "winner",
+        "upcoming",
+        "notes",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/records/{recordId}": {
+      "schema": { "$ref": "#/entities/CourtRecord" },
+      "description": "Private per-user attendance and expense records."
+    },
+    "/users/{userId}/players/{playerId}": {
+      "schema": { "$ref": "#/entities/PlayerProfile" },
+      "description": "Private per-user player roster and profiles."
+    },
+    "/users/{userId}/matches/{matchId}": {
+      "schema": { "$ref": "#/entities/MatchScore" },
+      "description": "Private per-user match scores and upcoming fixtures."
+    }
+  }
+}
