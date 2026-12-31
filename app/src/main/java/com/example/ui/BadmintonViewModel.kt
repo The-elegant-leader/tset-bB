@@ -49,6 +49,7 @@ data class BadmintonUiState(
     val allRecords: List<CourtRecordEntity> = emptyList(),
     val playerSearchQuery: String = "",
     val cloudSession: CloudSession = CloudSession(),
+    val offlineModeAccepted: Boolean = false,
     val notificationSettings: NotificationSettings = NotificationSettings(),
     val isSyncing: Boolean = false,
     val syncStatusMessage: String? = null,
@@ -58,6 +59,9 @@ data class BadmintonUiState(
         DateHelper.currentMonth(),
     ),
 ) {
+    val requiresSignIn: Boolean
+        get() = !isLoading && !cloudSession.isConnected && !offlineModeAccepted
+
     val isReadOnly: Boolean
         get() = cloudSession.isConnected && !cloudSession.isAdmin
 
@@ -126,6 +130,7 @@ class BadmintonViewModel(application: Application) : AndroidViewModel(applicatio
         val records: List<CourtRecordEntity>,
         val matches: List<MatchScoreEntity>,
         val session: CloudSession,
+        val offlineAccepted: Boolean,
         val notifySettings: NotificationSettings,
     )
 
@@ -146,13 +151,12 @@ class BadmintonViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     private val dataFlow = combine(
-        repository.players,
-        repository.allRecords,
-        repository.matchScores,
-        repository.cloudSession,
-        repository.notificationSettings,
-    ) { profiles, records, matches, session, notify ->
-        DataSnapshot(profiles, records, matches, session, notify)
+        combine(repository.players, repository.allRecords, repository.matchScores) { p, r, m -> Triple(p, r, m) },
+        combine(repository.cloudSession, repository.offlineModeAccepted, repository.notificationSettings) { s, o, n ->
+            Triple(s, o, n)
+        },
+    ) { left, right ->
+        DataSnapshot(left.first, left.second, left.third, right.first, right.second, right.third)
     }
 
     val uiState: StateFlow<BadmintonUiState> = combine(
@@ -172,6 +176,7 @@ class BadmintonViewModel(application: Application) : AndroidViewModel(applicatio
             allRecords = data.records,
             playerSearchQuery = ctrl.searchQuery,
             cloudSession = data.session,
+            offlineModeAccepted = data.offlineAccepted,
             notificationSettings = data.notifySettings,
             isSyncing = ctrl.isSyncing,
             syncStatusMessage = ctrl.syncStatus,
@@ -186,16 +191,6 @@ class BadmintonViewModel(application: Application) : AndroidViewModel(applicatio
     init {
         CourtNotificationHelper.ensureChannels(appContext)
         viewModelScope.launch {
-            repository.ensureSeeded()
-            val currentMonth = DateHelper.currentMonth()
-            val hasCurrentMonth = database.dao().getAllRecordsSnapshot().any { it.date.startsWith(currentMonth) }
-            if (!hasCurrentMonth) {
-                val latest = repository.getLatestRecordDate()
-                if (latest != null) {
-                    selectedDate.value = latest
-                    selectedMonth.value = latest.take(7)
-                }
-            }
             if (firebaseConfigured) {
                 val token = CourtNotificationHelper.fetchFcmTokenIfConfigured(appContext)
                 if (!token.isNullOrBlank()) {
@@ -460,12 +455,12 @@ class BadmintonViewModel(application: Application) : AndroidViewModel(applicatio
         emitToast(if (posted) "Booking alert sent" else "Grant notification permission first")
     }
 
-    fun restoreSampleData() {
+
+
+    fun continueOffline() {
         viewModelScope.launch {
-            repository.loadSeptemberSampleData()
-            selectedDate.value = "2026-09-20"
-            selectedMonth.value = "2026-09"
-            emitToast("Loaded September 2026 sheet & scores")
+            syncStatus.value = null
+            repository.setOfflineModeAccepted(true)
         }
     }
 
@@ -480,11 +475,18 @@ class BadmintonViewModel(application: Application) : AndroidViewModel(applicatio
         if (isSyncing.value) return
         viewModelScope.launch {
             isSyncing.value = true
-            syncStatus.value = "Connecting to server..."
+            syncStatus.value = "Signing in..."
             val result = repository.connectCloud(serverUrl, username, password)
             isSyncing.value = false
             syncStatus.value = when (result) {
-                is SyncResult.Success -> result.message
+                is SyncResult.Success -> {
+                    val latest = repository.getLatestRecordDate()
+                    if (latest != null && !latest.startsWith(DateHelper.currentMonth())) {
+                        selectedDate.value = latest
+                        selectedMonth.value = latest.take(7)
+                    }
+                    result.message
+                }
                 is SyncResult.Error -> result.message
             }
             emitToast(syncStatus.value ?: "")

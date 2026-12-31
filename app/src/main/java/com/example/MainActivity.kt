@@ -75,6 +75,7 @@ import com.example.ui.screens.ClubScreen
 import com.example.ui.screens.CourtLogScreen
 import com.example.ui.screens.ScoresScreen
 import com.example.ui.screens.SettleScreen
+import com.example.ui.screens.SignInScreen
 import com.example.ui.theme.BackgroundMint
 import com.example.ui.theme.BackgroundWarm
 import com.example.ui.theme.BadmintonLogTheme
@@ -162,6 +163,26 @@ fun BadmintonLogApp(
             BackgroundWarm.copy(alpha = 0.22f),
         ),
     )
+
+    if (state.isLoading) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(backgroundBrush),
+        )
+        return
+    }
+
+    if (state.requiresSignIn) {
+        SignInScreen(
+            defaultServerUrl = state.cloudSession.serverUrl,
+            isSigningIn = state.isSyncing,
+            errorMessage = state.syncStatusMessage?.takeIf { !it.startsWith("Signing in") && !it.startsWith("Synced") && !it.startsWith("Switched") },
+            onSignIn = viewModel::connectCloud,
+            onContinueOffline = viewModel::continueOffline,
+        )
+        return
+    }
 
     BoxWithConstraints(
         modifier = Modifier
@@ -263,6 +284,7 @@ fun BadmintonLogApp(
                                 },
                                 onClearDate = viewModel::clearSelectedDate,
                                 onShareDailyWhatsApp = shareDailyAction,
+                                onOpenClub = { currentTab = AppTab.CLUB },
                                 modifier = paneModifier,
                             )
 
@@ -315,7 +337,6 @@ fun BadmintonLogApp(
                                 onSyncDown = viewModel::syncFromCloud,
                                 onPushUp = viewModel::pushLocalToCloud,
                                 onDisconnectCloud = viewModel::disconnectCloud,
-                                onRestoreSampleData = viewModel::restoreSampleData,
                                 onClearAllLocal = viewModel::clearAllLocalRecords,
                                 modifier = paneModifier,
                             )

@@ -50,6 +50,9 @@ interface BadmintonDao {
     @Query("DELETE FROM players WHERE name = :name")
     suspend fun deletePlayer(name: String)
 
+    @Query("DELETE FROM players")
+    suspend fun deleteAllPlayers()
+
     @Query("SELECT COUNT(*) FROM players")
     suspend fun getPlayerCount(): Int
 

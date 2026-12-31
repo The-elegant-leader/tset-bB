@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Badminton Log"
+rootProject.name = "Courtroll"
 
 include(":app")

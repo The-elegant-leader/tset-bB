@@ -22,6 +22,7 @@ class SessionPreferences(private val context: Context) {
         val NOTIFY_MATCHES = booleanPreferencesKey("notify_upcoming_matches")
         val NOTIFY_BOOKINGS = booleanPreferencesKey("notify_court_bookings")
         val FCM_TOKEN = stringPreferencesKey("fcm_registration_token")
+        val OFFLINE_MODE_ACCEPTED = booleanPreferencesKey("offline_mode_accepted")
     }
 
     val cloudSession: Flow<CloudSession> = context.dataStore.data.map { prefs ->
@@ -31,6 +32,10 @@ class SessionPreferences(private val context: Context) {
             token = prefs[Keys.TOKEN].orEmpty(),
             serverUrl = prefs[Keys.SERVER_URL] ?: CloudSession.DEFAULT_SERVER_URL,
         )
+    }
+
+    val offlineModeAccepted: Flow<Boolean> = context.dataStore.data.map { prefs ->
+        prefs[Keys.OFFLINE_MODE_ACCEPTED] ?: false
     }
 
     val notificationSettings: Flow<NotificationSettings> = context.dataStore.data.map { prefs ->
@@ -51,6 +56,13 @@ class SessionPreferences(private val context: Context) {
             prefs[Keys.ROLE] = session.role
             prefs[Keys.TOKEN] = session.token
             prefs[Keys.SERVER_URL] = session.serverUrl
+            prefs[Keys.OFFLINE_MODE_ACCEPTED] = false
+        }
+    }
+
+    suspend fun setOfflineModeAccepted(accepted: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.OFFLINE_MODE_ACCEPTED] = accepted
         }
     }
 
@@ -59,6 +71,7 @@ class SessionPreferences(private val context: Context) {
             prefs.remove(Keys.USERNAME)
             prefs.remove(Keys.ROLE)
             prefs.remove(Keys.TOKEN)
+            prefs[Keys.OFFLINE_MODE_ACCEPTED] = false
         }
     }
 

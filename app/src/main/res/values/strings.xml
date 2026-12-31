@@ -1,7 +1,7 @@
 <resources>
-    <string name="app_name">Badminton Log</string>
+    <string name="app_name">Courtroll</string>
     <string name="brand_eyebrow">COURT 01</string>
-    <string name="brand_title">Badminton Attendance</string>
+    <string name="brand_title">Courtroll</string>
     <string name="brand_subtitle">daily court log</string>
     <string name="nav_court">Court</string>
     <string name="nav_analysis">Analysis</string>

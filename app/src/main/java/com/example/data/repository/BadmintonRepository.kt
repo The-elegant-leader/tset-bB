@@ -1,7 +1,6 @@
 package com.example.data.repository
 
 import com.example.data.local.BadmintonDao
-import com.example.data.local.SeedData
 import com.example.data.local.SessionPreferences
 import com.example.data.model.CloudSession
 import com.example.data.model.CourtRecordEntity
@@ -30,38 +29,15 @@ class BadmintonRepository(
     val playerNames: Flow<List<String>> = players.map { list -> list.map { it.name } }
     val matchScores: Flow<List<MatchScoreEntity>> = dao.observeMatchScores()
     val cloudSession: Flow<CloudSession> = prefs.cloudSession
+    val offlineModeAccepted: Flow<Boolean> = prefs.offlineModeAccepted
     val notificationSettings: Flow<NotificationSettings> = prefs.notificationSettings
 
-    suspend fun ensureSeeded() {
-        val alreadySeeded = prefs.isInitialSeeded.first()
-        if (dao.getPlayerCount() == 0) {
-            dao.upsertPlayers(SeedData.defaultPlayers())
-        }
-        if (!alreadySeeded && dao.getRecordCount() == 0) {
-            dao.upsertRecords(SeedData.september2026Records())
-        }
-        if (!alreadySeeded && dao.getMatchScoreCount() == 0) {
-            dao.upsertMatchScores(SeedData.sampleMatchScores())
-        }
-        if (!alreadySeeded) {
-            prefs.markInitialSeeded()
-        }
+    suspend fun setOfflineModeAccepted(accepted: Boolean) {
+        prefs.setOfflineModeAccepted(accepted)
     }
 
     suspend fun getLatestRecordDate(): String? =
         dao.getAllRecordsSnapshot().maxByOrNull { it.date }?.date
-
-    suspend fun loadSeptemberSampleData() {
-        if (dao.getPlayerCount() == 0) {
-            dao.upsertPlayers(SeedData.defaultPlayers())
-        } else {
-            val existing = dao.getPlayersSnapshot().map { it.name }.toSet()
-            val missing = SeedData.defaultPlayers().filter { it.name !in existing }
-            if (missing.isNotEmpty()) dao.upsertPlayers(missing)
-        }
-        dao.upsertRecords(SeedData.september2026Records())
-        dao.upsertMatchScores(SeedData.sampleMatchScores())
-    }
 
     suspend fun savePlayerProfile(player: PlayerEntity) {
         dao.upsertPlayer(player)
@@ -245,11 +221,21 @@ class BadmintonRepository(
             if (entities.isNotEmpty()) {
                 dao.upsertRecords(entities)
             }
-            // Ensure any player appearing in cloud records exists in local roster
+            // Populate local roster with every original player & named sponsor from the cloud database
             val existingPlayers = dao.getPlayersSnapshot().map { it.name }.toMutableSet()
             var nextOrder = (dao.getPlayersSnapshot().maxOfOrNull { it.sortOrder } ?: -1) + 1
+            val discoveredNames = sortedSetOf<String>()
+            entities.forEach { rec ->
+                if (rec.isParticipation && !rec.name.isNullOrBlank()) {
+                    discoveredNames.add(rec.name.trim())
+                }
+                val sponsor = rec.sponsor?.trim()
+                if (!sponsor.isNullOrEmpty() && !sponsor.equals(RecordTypes.ALL_PARTICIPANTS, ignoreCase = true)) {
+                    discoveredNames.add(sponsor)
+                }
+            }
             val newPlayers = mutableListOf<PlayerEntity>()
-            entities.filter { it.isParticipation }.mapNotNull { it.name }.forEach { name ->
+            discoveredNames.forEach { name ->
                 if (existingPlayers.add(name)) {
                     newPlayers.add(PlayerEntity(name = name, sortOrder = nextOrder++))
                 }
@@ -257,7 +243,7 @@ class BadmintonRepository(
             if (newPlayers.isNotEmpty()) {
                 dao.upsertPlayers(newPlayers)
             }
-            SyncResult.Success("Synced ${entities.size} records from cloud")
+            SyncResult.Success("Synced ${entities.size} records & ${discoveredNames.size} players")
         }.getOrElse { err ->
             SyncResult.Error("Sync failed: ${err.localizedMessage ?: "network error"}")
         }
@@ -286,6 +272,8 @@ class BadmintonRepository(
 
     suspend fun disconnectCloud() {
         prefs.clearSession()
+        dao.deleteAllRecords()
+        dao.deleteAllPlayers()
     }
 
     private suspend fun pushUpsertIfAdmin(entity: CourtRecordEntity): SyncResult {

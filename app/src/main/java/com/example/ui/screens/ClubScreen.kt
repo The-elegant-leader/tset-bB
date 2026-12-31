@@ -27,7 +27,6 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.OfflinePin
 import androidx.compose.material.icons.filled.PersonAdd
-import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -82,7 +81,6 @@ fun ClubScreen(
     onSyncDown: () -> Unit,
     onPushUp: () -> Unit,
     onDisconnectCloud: () -> Unit,
-    onRestoreSampleData: () -> Unit,
     onClearAllLocal: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -282,7 +280,7 @@ fun ClubScreen(
                                     modifier = Modifier.size(16.dp),
                                 )
                                 Spacer(Modifier.width(6.dp))
-                                Text("Sign out (stay local)")
+                                Text("Sign out")
                             }
                         } else {
                             OutlinedTextField(
@@ -411,6 +409,24 @@ fun ClubScreen(
             }
         }
 
+        if (state.playerProfiles.isEmpty()) {
+            item(key = "empty_profiles") {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                ) {
+                    Text(
+                        text = "No players added yet. Type a name above to start building your club roster, or sign in under Cloud Sync to pull an existing list.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(18.dp),
+                    )
+                }
+            }
+        }
+
         items(
             items = state.playerProfiles,
             key = { "profile_${it.name}" },
@@ -491,22 +507,6 @@ fun ClubScreen(
                         modifier = Modifier.padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        OutlinedButton(
-                            onClick = onRestoreSampleData,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("restore_sample_data_button"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Restore,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text("Load September 2026 Sheet & Scores")
-                        }
                         OutlinedButton(
                             onClick = { showClearAllConfirm = true },
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = CoralAccent),

@@ -14,7 +14,7 @@ import com.example.data.model.PlayerEntity
         PlayerEntity::class,
         MatchScoreEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = false,
 )
 abstract class BadmintonDatabase : RoomDatabase() {

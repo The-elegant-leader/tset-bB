@@ -54,21 +54,21 @@ jobs:
       - name: Build Debug APK
         run: |
           gradle :app:assembleDebug --no-daemon --console=plain --stacktrace
-          cp app/build/outputs/apk/debug/app-debug.apk BadmintonLog.apk
+          cp app/build/outputs/apk/debug/app-debug.apk Courtroll.apk
 
       - name: Upload APK as Action Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: BadmintonLog-APK
-          path: BadmintonLog.apk
+          name: Courtroll-v0.0.1-APK
+          path: Courtroll.apk
           retention-days: 30
 
       - name: Publish direct APK download to GitHub Releases
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="latest"
+          TAG="v0.0.1"
           gh release delete "$TAG" --cleanup-tag --yes 2>/dev/null || true
-          gh release create "$TAG" BadmintonLog.apk \
-            --title "Badminton Log (Latest APK)" \
-            --notes "Tap BadmintonLog.apk below on your Android phone to download and install directly."
+          gh release create "$TAG" Courtroll.apk \
+            --title "Courtroll v0.0.1" \
+            --notes "Tap Courtroll.apk below on your Android phone to download and install Courtroll."
