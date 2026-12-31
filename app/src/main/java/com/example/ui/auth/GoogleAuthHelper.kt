@@ -10,7 +10,6 @@ import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialException
 import androidx.credentials.exceptions.NoCredentialException
-import com.example.R
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
@@ -47,12 +46,21 @@ fun currentFirebaseGoogleUser(): GoogleUserInfo? {
     )
 }
 
+private fun resolveWebClientId(context: Context): String? {
+    val resId = context.resources.getIdentifier(
+        "default_web_client_id",
+        "string",
+        context.packageName,
+    )
+    return if (resId != 0) runCatching { context.getString(resId) }.getOrNull() else null
+}
+
 object GoogleAuthHelper {
     suspend fun attemptAutoSignIn(context: Context): GoogleUserInfo? {
         val existing = currentFirebaseGoogleUser()
         if (existing != null) return existing
         val activity = context.findActivity() ?: return null
-        val clientId = runCatching { context.getString(R.string.default_web_client_id) }.getOrNull()
+        val clientId = resolveWebClientId(context)
         if (clientId.isNullOrBlank()) return null
 
         val option = GetGoogleIdOption.Builder()
@@ -94,7 +102,7 @@ object GoogleAuthHelper {
     suspend fun signInInteractive(context: Context): Result<GoogleUserInfo> {
         val activity = context.findActivity()
             ?: return Result.failure(IllegalStateException("Open Courtroll on screen to sign in with Google."))
-        val clientId = runCatching { context.getString(R.string.default_web_client_id) }.getOrNull()
+        val clientId = resolveWebClientId(context)
         if (clientId.isNullOrBlank()) {
             return Result.failure(IllegalStateException("Google Sign-In client ID is missing from this build."))
         }

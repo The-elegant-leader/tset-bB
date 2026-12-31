@@ -14,7 +14,7 @@ jobs:
     timeout-minutes: 15
     env:
       TERM: dumb
-      GRADLE_OPTS: -Dorg.gradle.daemon=false -Dkotlin.compiler.execution.strategy=in-process
+      GRADLE_OPTS: -Xmx4g -Dorg.gradle.daemon=false -Dkotlin.compiler.execution.strategy=in-process
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -43,8 +43,11 @@ jobs:
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
           mkdir -p "$SDK_ROOT/licenses"
-          printf "\n24333f8a63b6825ea9c5514f83c2829b004d1fee\n" > "$SDK_ROOT/licenses/android-sdk-license"
-          printf "\n84831b9409646a918e30573bab4c9c91346d8abd\n" > "$SDK_ROOT/licenses/android-sdk-preview-license"
+          printf "\n8933bad161af4178b1185d1a37fbf41ea5269c55\nd56f5187479451eabf01fb78af6dfcb131a6481e\n24333f8a63b6825ea9c5514f83c2829b004d1fee\n" >> "$SDK_ROOT/licenses/android-sdk-license"
+          printf "\n84831b9409646a918e30573bab4c9c91346d8abd\n" >> "$SDK_ROOT/licenses/android-sdk-preview-license"
+          printf "\n601085b94cd77f0b54ff86406957099ebe79c4d6\n" >> "$SDK_ROOT/licenses/android-googletv-license"
+          printf "\n859f317696f67ef3d7f30a50a5560e7834b43903\n" >> "$SDK_ROOT/licenses/android-sdk-arm-dbt-license"
+          printf "\n33b6a2b64607f11b759f320ef9dff4ae5c47d97a\n" >> "$SDK_ROOT/licenses/google-gdk-license"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -53,6 +56,11 @@ jobs:
 
       - name: Build Debug APK
         run: |
+          if [ -f app/google-services.json ]; then
+            echo "Found app/google-services.json"
+          else
+            echo "::warning::app/google-services.json not found in repo; Google Sign-In/Firestore will be disabled in this APK."
+          fi
           gradle :app:assembleDebug --no-daemon --console=plain --stacktrace
           cp app/build/outputs/apk/debug/app-debug.apk Courtroll.apk
 
@@ -70,5 +78,5 @@ jobs:
           TAG="v0.0.1"
           gh release delete "$TAG" --cleanup-tag --yes 2>/dev/null || true
           gh release create "$TAG" Courtroll.apk \
-            --title "Courtroll v0.0.1" \
+            --title "Courtroll v0.0.1 updated" \
             --notes "Tap Courtroll.apk below on your Android phone to download and install Courtroll."
